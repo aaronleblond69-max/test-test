@@ -925,71 +925,77 @@ namespace RevolutionlessAutopilot
         }
 
         private void CheckStaging()
+{
+    if (currentStage == null || stagingAttempted.Contains(currentStage)) return;
+
+    var engines = currentStage.parts
+        .SelectMany(p => p.GetModules<EngineModule>())
+        .Where(e => e != null)
+        .ToList();
+
+    var detachModules = currentStage.parts
+        .SelectMany(p => p.GetModules<DetachModule>())
+        .ToList();
+
+    if (engines.Count == 0)
+    {
+        stagingAttempted.Add(currentStage);
+        if (rocket.staging.stages.Contains(currentStage))
         {
-            if (currentStage == null) return;
+            rocket.staging.RemoveStage(currentStage, false);
+        }
+        return;
+    }
 
-            if (stagingAttempted.Contains(currentStage))
-                return;
+    bool needsStaging = false;
 
-            var engines = currentStage.parts
-                .SelectMany(p => p.GetModules<EngineModule>())
-                .Where(e => e != null)
-                .ToList();
+    foreach (var engine in engines)
+    {
+        if (engine.engineOn.Value && !engine.source.CanFlow(new MsgNone()))
+        {
+            needsStaging = true;
+            break;
+        }
+    }
 
-            var detachModules = currentStage.parts
-                .SelectMany(p => p.GetModules<DetachModule>())
-                .ToList();
-
-            if (debug && UnityEngine.Time.frameCount % 60 == 0)
+    if (!needsStaging)
+    {
+        bool hasFuel = false;
+        foreach (var engine in engines)
+        {
+            if (engine.source.CanFlow(new MsgNone()))
             {
-                Debug.Log($"[Autopilot] Stage {currentStage.stageId}: engines count={engines.Count}, detach modules count={detachModules.Count}");
+                hasFuel = true;
+                break;
             }
+        }
+        if (!hasFuel) needsStaging = true;
+    }
 
-            if (engines.Count == 0)
+    if (needsStaging)
+    {
+        stagingAttempted.Add(currentStage);
+        CutEngines();
+
+        var parts = currentStage.parts.ToArray();
+        var partData = parts.Select(p => new ValueTuple<Part, PolygonData>(p, null)).ToArray();
+        Rocket.UseParts(true, partData);
+
+        if (detachModules.Count > 0)
+        {
+            var sharedData = new UsePartData.SharedData(true);
+            foreach (var detach in detachModules)
             {
-                if (debug) Debug.Log($"[Autopilot] Stage {currentStage.stageId} has no engines, removing it.");
-                stagingAttempted.Add(currentStage);
-                if (rocket.staging.stages.Contains(currentStage))
-                {
-                    rocket.staging.RemoveStage(currentStage, false);
-                }
-                return;
+                detach.Detach(new UsePartData(sharedData, null));
             }
+        }
 
-            bool hasFuel = false;
-            foreach (var engine in engines)
-            {
-                if (engine.engineOn.Value && engine.source.CanFlow(new MsgNone()))
-                {
-                    hasFuel = true;
-                    if (debug && UnityEngine.Time.frameCount % 60 == 0)
-                        Debug.Log($"[Autopilot] Engine has fuel and is on");
-                    break;
-                }
-            }
-
-            if (!hasFuel)
-            {
-                if (debug) Debug.Log($"[Autopilot] Stage {currentStage.stageId} out of fuel, staging...");
-                stagingAttempted.Add(currentStage);
-
-                var parts = currentStage.parts.ToArray();
-                var partData = parts.Select(p => new ValueTuple<Part, PolygonData>(p, null)).ToArray();
-                Rocket.UseParts(true, partData);
-
-                if (detachModules.Count > 0)
-                {
-                    var sharedData = new UsePartData.SharedData(true);
-                    foreach (var detach in detachModules)
-                    {
-                        var useData = new UsePartData(sharedData, null);
-                        detach.Detach(useData);
-                    }
-                }
-
-                if (rocket.staging.stages.Contains(currentStage))
-                {
-                    rocket.staging.RemoveStage(currentStage, false);
+        if (rocket.staging.stages.Contains(currentStage))
+        {
+            rocket.staging.RemoveStage(currentStage, false);
+        }
+    }
+}
                 }
             }
         }
